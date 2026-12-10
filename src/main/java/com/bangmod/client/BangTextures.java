@@ -11,8 +11,8 @@ import net.minecraft.util.Mth;
 /** Small textures for the effects, generated in code (no image files needed). */
 public final class BangTextures {
 
-    public static final ResourceLocation VOID = new ResourceLocation(BangMod.MODID, "dynamic/void");
-    public static final ResourceLocation RING = new ResourceLocation(BangMod.MODID, "dynamic/ring");
+    /** Manga-style ink burst for the impact (shape comes from InkShapes). */
+    public static final ResourceLocation INK = new ResourceLocation(BangMod.MODID, "dynamic/ink_burst");
     public static final ResourceLocation VIGNETTE = new ResourceLocation(BangMod.MODID, "dynamic/vignette");
 
     private static boolean created;
@@ -29,35 +29,27 @@ public final class BangTextures {
         if (created) return;
         created = true;
         TextureManager tm = Minecraft.getInstance().getTextureManager();
-        tm.register(VOID, make(64, BangTextures::voidPixel));
-        tm.register(RING, make(64, BangTextures::ringPixel));
+        tm.register(INK, makeInk(128));
         tm.register(VIGNETTE, make(128, BangTextures::vignettePixel));
     }
 
-    /** A black hole with a torn, dark-red rim. */
-    private static float[] voidPixel(float x, float y) {
-        float r = Mth.sqrt(x * x + y * y);
-        float a = (float) Math.atan2(y, x);
-        float edge = 0.80F + 0.07F * Mth.sin(5.0F * a) + 0.04F * Mth.sin(11.0F * a + 1.3F) + 0.03F * Mth.sin(17.0F * a + 0.4F);
-        float rr = r / edge;
-        if (rr <= 0.6F) return new float[]{0.0F, 0.0F, 0.0F, 1.0F};
-        if (rr >= 1.0F) return new float[]{0.0F, 0.0F, 0.0F, 0.0F};
-        float k = (rr - 0.6F) / 0.4F;
-        return new float[]{0.5F * k, 0.0F, 0.06F * k, 1.0F - smooth(0.55F, 1.0F, k)};
-    }
-
-    /** A thin soft ring for the shockwave. */
-    private static float[] ringPixel(float x, float y) {
-        float r = Mth.sqrt(x * x + y * y);
-        float d = (r - 0.78F) / 0.07F;
-        float a = r > 1.0F ? 0.0F : (float) Math.exp(-d * d);
-        return new float[]{1.0F, 0.3F, 0.3F, a};
-    }
-
-    /** Dark red-black edges, clear middle. */
+    /** Black edges, clear middle. */
     private static float[] vignettePixel(float x, float y) {
         float r = Mth.sqrt(x * x + y * y);
-        return new float[]{0.10F, 0.0F, 0.02F, smooth(0.55F, 1.3F, r)};
+        return new float[]{0.0F, 0.0F, 0.0F, smooth(0.55F, 1.3F, r)};
+    }
+
+    private static DynamicTexture makeInk(int size) {
+        float[][] coverage = InkShapes.burst(size, 1337L);
+        NativeImage img = new NativeImage(size, size, true);
+        for (int py = 0; py < size; py++) {
+            for (int px = 0; px < size; px++) {
+                img.setPixelRGBA(px, py, abgr(0.03F, 0.03F, 0.035F, coverage[py][px]));
+            }
+        }
+        DynamicTexture tex = new DynamicTexture(img);
+        tex.setFilter(true, false);
+        return tex;
     }
 
     private static DynamicTexture make(int size, PixelFn fn) {

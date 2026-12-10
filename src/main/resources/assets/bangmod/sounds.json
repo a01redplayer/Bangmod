@@ -1,0 +1,11 @@
+{
+  "bang": {
+    "subtitle": "subtitles.bangmod.bang",
+    "sounds": [
+      {
+        "name": "bangmod:bang",
+        "stream": false
+      }
+    ]
+  }
+}

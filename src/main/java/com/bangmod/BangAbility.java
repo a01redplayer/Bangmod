@@ -2,30 +2,31 @@ package com.bangmod;
 
 import com.bangmod.network.BangHitPacket;
 import com.bangmod.network.ModNetwork;
-import net.minecraft.core.particles.DustParticleOptions;
-import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.network.PacketDistributor;
-import org.joml.Vector3f;
 
+import javax.annotation.Nullable;
 import java.util.Optional;
+import java.util.function.Predicate;
 
 /**
  * The "bang" ability. Runs on the server when the player releases the bang key.
@@ -48,6 +49,10 @@ public class BangAbility {
      * Set to 0 to go back to the old behavior (instant kill).
      */
     public static final int DOOM_TICKS = 200;
+    /** Bang sound volume for the person using it. */
+    public static final float SHOOTER_VOLUME = 0.9F;
+    /** Bang sound volume for everyone else. Above 1 makes it carry further (1.5 = about 24 blocks). */
+    public static final float OTHERS_VOLUME = 1.5F;
     // ====================
 
     private static final String COOLDOWN_KEY = "bangmod_last_use";
@@ -56,8 +61,48 @@ public class BangAbility {
     /** Who banged the mob, so the kill (loot and XP) is credited to them. */
     public static final String DOOM_BY_KEY = "bangmod_doom_by";
 
-    private static final DustParticleOptions DARK_RED = new DustParticleOptions(new Vector3f(0.55F, 0.02F, 0.05F), 0.7F);
-    private static final DustParticleOptions NEAR_BLACK = new DustParticleOptions(new Vector3f(0.06F, 0.0F, 0.02F), 1.0F);
+    /** Result of aiming: what was hit and exactly where. Used by the server and, for instant visuals, the shooter's client. */
+    public record Shot(@Nullable Entity target, @Nullable Vec3 impact, Vec3 direction) {}
+
+    /** Works out what the player's finger is pointing at. Same logic on both sides. */
+    public static Shot trace(Player player, Level level, Predicate<Entity> allowed) {
+        Vec3 eye = player.getEyePosition();
+        Vec3 look = player.getViewVector(1.0F);
+        Vec3 end = eye.add(look.scale(RANGE));
+
+        // Stop at walls so you can't bang through them
+        BlockHitResult blockHit = level.clip(new ClipContext(
+                eye, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        boolean hitBlock = blockHit.getType() != HitResult.Type.MISS;
+        if (hitBlock) {
+            end = blockHit.getLocation();
+        }
+
+        AABB searchBox = player.getBoundingBox().expandTowards(look.scale(RANGE)).inflate(1.0);
+        EntityHitResult entityHit = ProjectileUtil.getEntityHitResult(
+                level, player, eye, end, searchBox,
+                e -> e instanceof LivingEntity && e.isAlive() && !e.isSpectator() && e.isPickable() && allowed.test(e));
+
+        if (entityHit == null) {
+            return new Shot(null, hitBlock ? blockHit.getLocation() : null, look);
+        }
+
+        // Where exactly the invisible force landed, kept on the surface of the target's hitbox
+        Entity target = entityHit.getEntity();
+        AABB box = target.getBoundingBox();
+        Optional<Vec3> clip = box.inflate(0.3).clip(eye, end);
+        Vec3 raw = clip.orElse(box.getCenter());
+        Vec3 impact = new Vec3(
+                Mth.clamp(raw.x, box.minX, box.maxX),
+                Mth.clamp(raw.y, box.minY, box.maxY),
+                Mth.clamp(raw.z, box.minZ, box.maxZ));
+        return new Shot(target, impact, look);
+    }
+
+    /** Whether a hit on this entity starts the delayed consume (vs. the instant crush). */
+    public static boolean dooms(Entity target) {
+        return target instanceof Mob && DOOM_TICKS > 0;
+    }
 
     public static void use(ServerPlayer player) {
         ServerLevel level = (ServerLevel) player.level();
@@ -71,53 +116,30 @@ public class BangAbility {
         }
         data.putLong(COOLDOWN_KEY, now);
 
-        Vec3 eye = player.getEyePosition();
-        Vec3 look = player.getViewVector(1.0F);
-
-        // Release: a quiet "Bang." and a tiny burst at the fingertip, nothing more
+        // Release. The shooter's own game already played the sound in sync with the flick,
+        // so the server plays it for everyone else (passing `player` excludes them).
         player.swing(InteractionHand.MAIN_HAND, true);
-        player.displayClientMessage(Component.literal("Bang."), true);
-        level.playSound(null, player.getX(), player.getY(), player.getZ(),
-                SoundEvents.FIREWORK_ROCKET_BLAST, SoundSource.PLAYERS, 1.0F, 0.6F);
-        Vec3 right = look.cross(new Vec3(0, 1, 0));
-        if (right.lengthSqr() < 1.0E-4) right = new Vec3(1, 0, 0);
-        right = right.normalize();
-        Vec3 fingertip = eye.add(look.scale(0.9)).add(right.scale(0.25)).add(0, -0.2, 0);
-        level.sendParticles(DARK_RED, fingertip.x, fingertip.y, fingertip.z, 5, 0.04, 0.04, 0.04, 0.0);
+        player.displayClientMessage(Component.literal("BANG."), true);
+        level.playSound(player, player.getX(), player.getEyeY(), player.getZ(),
+                ModSounds.BANG.get(), SoundSource.PLAYERS, OTHERS_VOLUME, 1.0F);
 
-        // Figure out what you're looking at
-        Vec3 end = eye.add(look.scale(RANGE));
+        Shot shot = trace(player, level, e -> !e.getPersistentData().contains(DOOM_KEY));
+        if (shot.impact() == null) {
+            return; // hit nothing at all
+        }
+        Vec3 impact = shot.impact();
+        Vec3 dir = shot.direction();
 
-        // Stop at walls so you can't bang through them
-        BlockHitResult blockHit = level.clip(new ClipContext(
-                eye, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
-        if (blockHit.getType() != HitResult.Type.MISS) {
-            end = blockHit.getLocation();
+        if (shot.target() == null) {
+            // Hit a wall: everyone near it sees the crater
+            BlockPos pos = BlockPos.containing(impact);
+            ModNetwork.CHANNEL.send(PacketDistributor.TRACKING_CHUNK.with(() -> level.getChunkAt(pos)),
+                    new BangHitPacket(-1, impact, dir, 0, false));
+            return;
         }
 
-        AABB searchBox = player.getBoundingBox().expandTowards(look.scale(RANGE)).inflate(1.0);
-        EntityHitResult entityHit = ProjectileUtil.getEntityHitResult(
-                level, player, eye, end, searchBox,
-                e -> e instanceof LivingEntity && e.isAlive() && !e.isSpectator() && e.isPickable()
-                        && !e.getPersistentData().contains(DOOM_KEY));
-
-        if (entityHit == null) {
-            return; // missed
-        }
-
-        Entity target = entityHit.getEntity();
-
-        // Where exactly the invisible force landed, kept on the surface of the target's hitbox
-        AABB box = target.getBoundingBox();
-        Optional<Vec3> clip = box.inflate(0.3).clip(eye, end);
-        Vec3 raw = clip.orElse(box.getCenter());
-        Vec3 impact = new Vec3(
-                Mth.clamp(raw.x, box.minX, box.maxX),
-                Mth.clamp(raw.y, box.minY, box.maxY),
-                Mth.clamp(raw.z, box.minZ, box.maxZ));
-        Vec3 offset = impact.subtract(target.position());
-
-        boolean doom = target instanceof Mob && DOOM_TICKS > 0;
+        Entity target = shot.target();
+        boolean doom = dooms(target);
 
         if (doom) {
             // The mob is condemned: it freezes and is consumed over DOOM_TICKS (see BangEvents)
@@ -138,18 +160,8 @@ public class BangAbility {
             }
         }
 
-        // Tell nearby players to draw the void/dissolve effect on this target
+        // Everyone who can see the target draws the impact (ink burst, missing chunk, crater behind it)
         ModNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> target),
-                new BangHitPacket(target.getId(), (float) offset.x, (float) offset.y, (float) offset.z,
-                        doom ? DOOM_TICKS : 20, doom));
-
-        // Impact: dark and quiet, not a fireworks show
-        level.sendParticles(NEAR_BLACK, impact.x, impact.y, impact.z, 8, 0.15, 0.15, 0.15, 0.0);
-        level.sendParticles(DARK_RED, impact.x, impact.y, impact.z, 10, 0.25, 0.25, 0.25, 0.0);
-        level.sendParticles(ParticleTypes.SQUID_INK, impact.x, impact.y, impact.z, 4, 0.1, 0.1, 0.1, 0.02);
-        level.playSound(null, impact.x, impact.y, impact.z,
-                SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 0.7F, 0.5F);
-        level.playSound(null, impact.x, impact.y, impact.z,
-                SoundEvents.ENDERMAN_TELEPORT, SoundSource.PLAYERS, 0.8F, 0.5F);
+                new BangHitPacket(target.getId(), impact, dir, doom ? DOOM_TICKS : 20, doom));
     }
 }

@@ -1,16 +1,14 @@
 package com.bangmod.client;
 
 import com.bangmod.BangAbility;
+import com.bangmod.ModSounds;
 import com.bangmod.network.BangPacket;
 import com.bangmod.network.ModNetwork;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.entity.HumanoidArm;
-import net.minecraft.world.phys.Vec3;
-import org.joml.Vector3f;
+import net.minecraft.sounds.SoundSource;
 
 /**
  * Hold-and-release logic for Bang, plus the animation timers the hand renderer reads.
@@ -27,8 +25,6 @@ public final class BangClientState {
     public static final int FIRE_TICKS = 8;
     /** Ticks for the hand to lower back down. */
     public static final int LOWER_TICKS = 6;
-
-    private static final DustParticleOptions HAND_DUST = new DustParticleOptions(new Vector3f(0.45F, 0.0F, 0.04F), 0.35F);
 
     private static Phase phase = Phase.NONE;
     private static float raise, raisePrev;   // 0 = hand down, 1 = finger gun fully up
@@ -75,9 +71,7 @@ public final class BangClientState {
                 } else {
                     if (!down) firePending = true;
                     if (firePending && raise >= 1.0F) {
-                        fire(now);
-                    } else if (raise >= 1.0F && chargeTicks % 5 == 0 && mc.options.getCameraType().isFirstPerson()) {
-                        spawnHandParticle(mc, player);
+                        fire(mc, player, now);
                     }
                 }
             }
@@ -97,8 +91,15 @@ public final class BangClientState {
         wasDown = down;
     }
 
-    private static void fire(long now) {
+    /**
+     * Everything that happens on release, in the same frame: tell the server, play the sound,
+     * start the flick, and draw the impact right away (the server confirms it a moment later).
+     */
+    private static void fire(Minecraft mc, LocalPlayer player, long now) {
         ModNetwork.CHANNEL.sendToServer(new BangPacket());
+        mc.level.playLocalSound(player.getX(), player.getEyeY(), player.getZ(),
+                ModSounds.BANG.get(), SoundSource.PLAYERS, BangAbility.SHOOTER_VOLUME, 1.0F, false);
+        BangEffectsRenderer.predictShot(player);
         phase = Phase.FIRING;
         fireTicks = 0;
         lastFireTime = now;
@@ -111,17 +112,6 @@ public final class BangClientState {
         flash = flashPrev = 0.0F;
         firePending = false;
         wasDown = false;
-    }
-
-    private static void spawnHandParticle(Minecraft mc, LocalPlayer player) {
-        Vec3 eye = player.getEyePosition(1.0F);
-        Vec3 look = player.getViewVector(1.0F);
-        Vec3 right = look.cross(new Vec3(0, 1, 0));
-        if (right.lengthSqr() < 1.0E-4) return;
-        right = right.normalize();
-        float side = player.getMainArm() == HumanoidArm.RIGHT ? 1.0F : -1.0F;
-        Vec3 p = eye.add(look.scale(0.85)).add(right.scale(0.22 * side)).add(0, -0.18, 0);
-        mc.level.addParticle(HAND_DUST, p.x, p.y, p.z, 0.0, 0.01, 0.0);
     }
 
     // ===== Values read by the renderers =====

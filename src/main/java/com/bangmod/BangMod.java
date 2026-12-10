@@ -12,6 +12,7 @@ public class BangMod {
 
     public BangMod() {
         IEventBus modBus = FMLJavaModLoadingContext.get().getModEventBus();
+        ModSounds.SOUNDS.register(modBus);
         modBus.addListener(this::commonSetup);
     }
 
