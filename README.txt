@@ -15,11 +15,15 @@ HOW TO INSTALL (Modrinth app)
   (or open the profile folder and drop the .jar into the "mods" folder).
 
 HOW TO USE
-- Look at a mob and press B. Bang.
+- Hold B: your hand rises into a finger gun and the screen edges darken.
+- Look at a mob and release B: Bang.
+- The mob freezes, darkness spreads from the impact point, and after
+  10 seconds it dissolves away and dies (normal loot and XP).
 - Change the key in Options > Controls > Key Binds > Bang Mod.
 
 TWEAKING
-- Range, damage, cooldown and slam force are at the top of:
+- Range, damage, cooldown, slam force and DOOM_TICKS (how long mobs take
+  to dissolve; 0 = instant kill like before) are at the top of:
   src\main\java\com\bangmod\BangAbility.java
   Change a number, save, and run  gradlew build  again.
 

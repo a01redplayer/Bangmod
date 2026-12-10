@@ -7,7 +7,7 @@ import net.minecraftforge.network.NetworkRegistry;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public class ModNetwork {
-    private static final String PROTOCOL = "1";
+    private static final String PROTOCOL = "2";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(BangMod.MODID, "main"),
@@ -20,6 +20,11 @@ public class ModNetwork {
                 .encoder(BangPacket::encode)
                 .decoder(BangPacket::new)
                 .consumerMainThread(BangPacket::handle)
+                .add();
+        CHANNEL.messageBuilder(BangHitPacket.class, 1, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(BangHitPacket::encode)
+                .decoder(BangHitPacket::new)
+                .consumerMainThread(BangHitPacket::handle)
                 .add();
     }
 }

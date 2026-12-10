@@ -1,8 +1,6 @@
 package com.bangmod.client;
 
 import com.bangmod.BangMod;
-import com.bangmod.network.BangPacket;
-import com.bangmod.network.ModNetwork;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -35,10 +33,10 @@ public class ClientEvents {
         @SubscribeEvent
         public static void onClientTick(TickEvent.ClientTickEvent event) {
             if (event.phase != TickEvent.Phase.END) return;
-            if (Minecraft.getInstance().player == null) return;
-            while (BANG_KEY.consumeClick()) {
-                ModNetwork.CHANNEL.sendToServer(new BangPacket());
-            }
+            Minecraft mc = Minecraft.getInstance();
+            // Hold B to prepare, release to fire (see BangClientState)
+            BangClientState.tick(mc);
+            BangEffectsRenderer.clientTick(mc);
         }
     }
 }
